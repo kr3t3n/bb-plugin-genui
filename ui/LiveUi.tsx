@@ -3,7 +3,8 @@
 // each caller supplies where answers go and how file links reach its thread.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
-import { useBbNavigate } from "@get-bb/plugin-sdk/app";
+import { useBbNavigate, useSettings } from "@get-bb/plugin-sdk/app";
+import type { ANSWER_SETTINGS } from "../server";
 import { collectLoads, dataKey, evaluate, imageSearches, initialState, toMarkdownWithImages, wikiPhotos, type LoadedData, type Program } from "../core";
 import { answersText } from "../core/answers";
 import type { Action, Diagnostic, Value } from "../core/types";
@@ -29,13 +30,15 @@ import { foundImages, foundWikiPhotos } from "./webLookups";
 const MOUNTED = new Set<string>();
 /** Long enough to cover the remount's first commit, short enough for the user's next action to animate. */
 const REMOUNT_QUIET_MS = 300;
+/** The setting that sends each pick at once instead of staging it in the composer. */
+const SEND_DIRECTLY: keyof typeof ANSWER_SETTINGS = "sendDirectly";
 /** Where a question that is not on screen sorts within its block. */
 const UNPLACED = Number.MAX_SAFE_INTEGER;
 
 /**
  * Where a block's answers go. In a thread they are staged into the thread's
- * composer (ui/answerSheet.ts), and `send` posts one at once only when the
- * thread has no composer on screen. The gallery shows what it would stage.
+ * composer (ui/answerSheet.ts), and `send` posts one at once when the
+ * thread has no composer on screen or the sendDirectly setting is on. The gallery shows what it would stage.
  */
 export type AnswerTarget =
   | {
@@ -272,7 +275,8 @@ export function LiveUi({
 /**
  * A block's questions on its thread's answer sheet (ui/answerSheet.ts),
  * for ```ui blocks and apps alike: a pick is staged into the composer's
- * draft, sent at once only when the thread has no composer on screen, and
+ * draft, sent at once when the thread has no composer on screen or the
+ * sendDirectly setting is on, and
  * shown as a preview in the gallery. `position` places a question within
  * its block.
  */
@@ -284,7 +288,10 @@ export function useBlockAnswerTarget(
 ): Answers {
   const sheet = target.kind === "thread" ? sheetFor(target.threadId) : GALLERY_SHEET;
   const block = useBlockAnswers(sheet, stateKey);
-  const mode: Answers["target"] = target.kind === "gallery" ? "gallery" : block.composer ? "composer" : "direct";
+  // Off (the default) until BB answers useSettings, so a pick is never sent by surprise.
+  const sendDirectly = useSettings().values?.[SEND_DIRECTLY] === true;
+  const mode: Answers["target"] =
+    target.kind === "gallery" ? "gallery" : block.composer && !sendDirectly ? "composer" : "direct";
   // A later user message after a draft emptied with this block's answers in it: they were sent.
   useEffect(() => {
     if (superseded) sheet.supersede(stateKey);
@@ -296,7 +303,7 @@ export function useBlockAnswerTarget(
         return;
       }
       if (mode === "direct" && target.kind === "thread") {
-        // No composer for the thread: the pick is the user's message, as before answers were staged.
+        // No composer for the thread, or sendDirectly on: the pick is the user's message, as before answers were staged.
         try {
           await target.send(answer.text);
           sheet.markSent(stateKey, question, answer.text);

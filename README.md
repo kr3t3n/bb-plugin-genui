@@ -10,6 +10,8 @@
 
 </div>
 
+> **Fork note (kr3t3n/bb-plugin-genui, branch `send-directly`).** This branch is upstream v0.3.2 plus one change: a *Send button replies directly* setting (`sendDirectly`, off by default). Off, a pick goes into your message box and you send it. On, each pick is sent at once and the message box is left as it is. Changed files: `server.ts`, `ui/LiveUi.tsx`, `ui/answers.test.tsx` and `CHANGELOG.md`. Upstream: [ComicBit/bb-plugin-genui](https://github.com/ComicBit/bb-plugin-genui) (Apache-2.0).
+
 ---
 
 Agents in BB answer in markdown: a table for a comparison, a numbered list for a plan, a wall of pasted output after a test run. With this plugin they answer with the component the content calls for, and you can use it. Drag a slider and the numbers recompute. Click a box in a diagram to read about it. Pick an option or fill in a form and your answer goes into your message, beside anything you type; you send it when you're ready.

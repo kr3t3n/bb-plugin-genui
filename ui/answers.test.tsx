@@ -122,6 +122,8 @@ const bb = vi.hoisted(() => ({
   send: vi.fn(async () => ({})),
   superseded: false,
   supersededListeners: new Set<() => void>(),
+  /** The plugin's sendDirectly setting. */
+  sendDirectly: false,
 }));
 
 vi.mock("@get-bb/plugin-sdk/app", async (importOriginal) => ({
@@ -134,7 +136,7 @@ vi.mock("@get-bb/plugin-sdk/app", async (importOriginal) => ({
   useSdk: () => ({ threads: { send: bb.send } }),
   useBbNavigate: () => ({}),
   useRpc: () => ({ call: vi.fn() }),
-  useSettings: () => ({ values: { animations: false }, isLoading: false }),
+  useSettings: () => ({ values: { animations: false, sendDirectly: bb.sendDirectly }, isLoading: false }),
   Markdown: ({ content }: { content: string }) => <p>{content}</p>,
   experimental_Icon: () => <span aria-hidden="true" />,
 }));
@@ -207,6 +209,7 @@ beforeEach(() => {
   bb.composers = fake;
   bb.send.mockClear();
   bb.superseded = false;
+  bb.sendDirectly = false;
   mountReply(`thr_${thread}`);
 });
 
@@ -433,5 +436,49 @@ describe("the composer is the answer sheet", () => {
     expect(bb.send).toHaveBeenCalledWith({ threadId: `thr_${thread}`, mode: "queue-if-active", input: [{ type: "text", text: "Pro", mentions: [] }] });
     // The Form keeps a fixed Send button there.
     expect(within(block2).getByRole("button", { name: "Send" })).toBeTruthy();
+  });
+});
+
+describe("with the sendDirectly setting on", () => {
+  /** Mounts the reply again with the setting on (the mock reads it at render). */
+  function mountDirect() {
+    cleanup();
+    bb.sendDirectly = true;
+    thread++;
+    fake = fakeComposer(`thr_${thread}`);
+    bb.composers = fake;
+    mountReply(`thr_${thread}`);
+  }
+
+  it("sends a pick at once and leaves the composer's draft as the user wrote it", async () => {
+    mountDirect();
+    act(() => fake.edit(() => ({ text: "Thanks!" })));
+    await act(async () => {
+      fireEvent.click(within(block1).getByRole("button", { name: "Pro" }));
+    });
+    expect(bb.send).toHaveBeenCalledWith({ threadId: `thr_${thread}`, mode: "queue-if-active", input: [{ type: "text", text: "Pro", mentions: [] }] });
+    expect(fake.composer.draft.text).toBe("Thanks!");
+  });
+
+  it("gives a Form a Send button that posts its answers without touching the composer", async () => {
+    mountDirect();
+    fireEvent.click(within(block2).getByRole("checkbox", { name: "CSV" }));
+    expect(fake.composer.draft.text).toBe("");
+    expect(bb.send).not.toHaveBeenCalled();
+    await act(async () => {
+      fireEvent.click(within(block2).getByRole("button", { name: "Send" }));
+    });
+    expect(bb.send).toHaveBeenCalledWith({
+      threadId: `thr_${thread}`,
+      mode: "queue-if-active",
+      input: [{ type: "text", text: "Project name: —\nWhich formats? CSV (not: JSON, XLSX)", mentions: [] }],
+    });
+    expect(fake.composer.draft.text).toBe("");
+  });
+
+  it("stages picks into the composer again once the setting is off", () => {
+    fireEvent.click(within(block1).getByRole("button", { name: "Pro" }));
+    expect(fake.composer.draft.text).toBe("Pro");
+    expect(bb.send).not.toHaveBeenCalled();
   });
 });

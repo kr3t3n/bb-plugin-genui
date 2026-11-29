@@ -4,6 +4,11 @@ What changed in each version of the Generative UI plugin for BB. Update an insta
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased] (fork kr3t3n/bb-plugin-genui)
+
+### Added
+- A *Send button replies directly* setting (`sendDirectly`, off by default). Off, a pick goes into your message box as in 0.3.0. On, each pick is sent at once as its own message, the message box is left as it is, and a Form gets a *Send* button: the same behaviour as a thread with no composer on screen.
+
 ## [0.3.2] - 2026-11-07
 
 ### Fixed

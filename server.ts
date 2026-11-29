@@ -15,7 +15,7 @@
 //   Changes, Commits, PullRequest and Threads, and keeps what Changes and
 //   Commits first showed per reply block; and its project's environments
 //   (project/environments.ts) for Environments,
-// - declares the `animations` setting, which only the page reads.
+// - declares the `animations` and `sendDirectly` settings, which only the page reads.
 import { cliCommand, defineCli, defineRpcContract, PluginCliError, type BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import {
@@ -69,6 +69,17 @@ export const MOTION_SETTINGS = {
     description:
       "Lets inline UI move: text fades in, rows and cards rise into place, charts draw, sections glide open, maps and carousels scroll smoothly, and 3D scenes and shaders play. Off, nothing moves: everything appears at once, transitions are instant, and 3D scenes and shaders hold a still frame. The system's reduced-motion setting is honoured either way. Sandboxed apps keep their own motion.",
     default: true,
+  },
+} as const;
+
+/** Declared here so BB lists it; the page reads it (useBlockAnswerTarget in ui/LiveUi.tsx). */
+export const ANSWER_SETTINGS = {
+  sendDirectly: {
+    type: "boolean",
+    label: "Send button replies directly",
+    description:
+      "Off: a pick in an inline UI (a button, a form field, a plan's Approve, a follow-up) goes into your message box, and you send it with BB's send button. On: each pick is sent at once as its own message, the message box is left as it is, and a form gets a Send button. Text you are typing is never sent with it.",
+    default: false,
   },
 } as const;
 
@@ -224,6 +235,7 @@ export const rpcContract = defineRpcContract({
 export default async function plugin(bb: BbPluginApi) {
   const web = createWebLookups(bb);
   bb.settings.define(MOTION_SETTINGS);
+  bb.settings.define(ANSWER_SETTINGS);
   /** Image searches and Wikipedia photos (Map places) for markdown renderings: the photo found, or null (none, or lookups off). */
   const findImage = {
     search: async (query: string) => {
