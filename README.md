@@ -10,6 +10,8 @@
 
 </div>
 
+> **Fork note (kr3t3n/bb-plugin-genui, branch `send-directly`).** This branch is upstream v0.1.0 plus one change: a *Send button replies directly* setting (`sendDirectly`, off by default). Off, a Button or Form puts its text in the message box for you to send. On, it sends the text at once and leaves the message box empty. Text you are already typing is never sent. Changed files: `settings.ts` (new), `web/lookups.ts`, `ui/LiveUi.tsx`, `ui/Fence.tsx` and `ui/UiDirective.tsx`. Upstream: [ComicBit/bb-plugin-genui](https://github.com/ComicBit/bb-plugin-genui) (Apache-2.0).
+
 ---
 
 Agents in BB answer in markdown: a table for a comparison, a numbered list for a plan, a wall of pasted output after a test run. With this plugin they answer with the component the content calls for, and you can use it. Drag a slider and the numbers recompute. Click a box in a diagram to read about it. Pick an option and your choice goes back to the agent as your next message.
