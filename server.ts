@@ -55,6 +55,7 @@ import { createWebLookups, MAX_TILE_ZOOM } from "./web/lookups";
 import { createProjectSource, projectReader } from "./project/source";
 import { createEnvironmentsSource } from "./project/environments";
 import type { EnvironmentDetailResult } from "./core/environments";
+import { ANSWER_PROVIDER, decodePill } from "./core/answerPills";
 
 const UI_ID = /^[a-z0-9]{10}$/;
 
@@ -236,6 +237,19 @@ export default async function plugin(bb: BbPluginApi) {
   const web = createWebLookups(bb);
   bb.settings.define(MOTION_SETTINGS);
   bb.settings.define(ANSWER_SETTINGS);
+  // Fork change: a staged answer is a pill in the composer (core/answerPills.ts).
+  // At send time BB resolves each pill here and gives the agent its full text.
+  bb.ui.registerMentionProvider({
+    id: ANSWER_PROVIDER,
+    label: "Inline UI answers",
+    // Pills are only made by the blocks; the @ menu never lists them.
+    search: () => [],
+    resolve: (itemId) => {
+      const payload = decodePill(itemId);
+      if (payload === null) throw new Error("This answer pill is damaged. Remove it and pick the answer again.");
+      return { context: `The user's answer to a question in your inline UI:\n${payload.text}` };
+    },
+  });
   /** Image searches and Wikipedia photos (Map places) for markdown renderings: the photo found, or null (none, or lookups off). */
   const findImage = {
     search: async (query: string) => {

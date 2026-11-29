@@ -10,6 +10,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - A *Send button replies directly* setting (`sendDirectly`, off by default). Off, a pick goes into your message box as in 0.3.0. On, each pick is sent at once as its own message, the message box is left as it is, and a Form gets a *Send* button: the same behaviour as a thread with no composer on screen.
 
 ### Changed
+- **Answers are pills.** Each staged answer is a pill (a mention) at the top of your message box, one per question, and you type below them. Delete a pill like one character to take that answer back. When you send, BB asks the plugin's `answer` mention provider for each pill, and the agent gets the full answer as context; the pill shows its answer on one line, cut at 80 characters. This replaces the plain-text answers block.
 - In a thread, the "In your message" line under an answered question and the ": in your message" suffix on a Findings button are for screen readers only. The pick shows as selected, and the answer is in the message box. The gallery still shows "Would go in your message".
 
 ## [0.3.2] - 2026-11-07

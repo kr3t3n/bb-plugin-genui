@@ -7,6 +7,7 @@ import type * as PluginSdkApp from "@get-bb/plugin-sdk/app";
 import type { ComposerDraftReplacement, ComposerDraftSnapshot, ComposerMention, PluginComposerApi } from "@get-bb/plugin-sdk/app";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { sheetFor } from "./answerSheet";
+import { decodePill, isAnswerPill } from "../core/answerPills";
 import { SlotFence } from "./SlotFence";
 
 /** Vitest's jsdom environment exposes the JSDOM instance; only its window is used here. */
@@ -219,75 +220,113 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("the composer is the answer sheet", () => {
-  it("stages every question of both blocks into one answers block, in reply order, around the user's own text", async () => {
+/** The draft as the user sees it, each answer pill as `[its full answer]` (what the agent receives). */
+function shown(draft: ComposerDraftSnapshot = fake.composer.draft): string {
+  const pills = draft.mentions.filter(isAnswerPill).sort((a, b) => a.from - b.from);
+  let out = "";
+  let at = 0;
+  for (const pill of pills) {
+    out += `${draft.text.slice(at, pill.from)}[${decodePill(pill.id)?.text ?? "?"}]`;
+    at = pill.to;
+  }
+  return out + draft.text.slice(at);
+}
+
+/** The user deletes the pill whose label starts with `label`, with the line break after it, as backspace over the pill does. */
+function deletePill(label: string) {
+  act(() =>
+    fake.edit(({ text, mentions }) => {
+      const pill = mentions.filter(isAnswerPill).find((item) => item.label.startsWith(label));
+      if (pill === undefined) throw new Error(`no pill ${label}`);
+      const to = text[pill.to] === "\n" ? pill.to + 1 : pill.to;
+      const cut = to - pill.from;
+      return {
+        text: `${text.slice(0, pill.from)}${text.slice(to)}`,
+        mentions: mentions.filter((item) => item !== pill).map((item) => (item.from >= to ? { ...item, from: item.from - cut, to: item.to - cut } : item)),
+      };
+    }),
+  );
+}
+
+const FORM_CSV = "Project name: —\nWhich formats? CSV (not: JSON, XLSX)";
+
+describe("the composer holds the answers as pills", () => {
+  it("puts one pill per question at the top of the draft, in reply order, with the user's text below", async () => {
     // The user starts writing first.
     act(() => fake.edit(() => ({ text: "Thanks!" })));
     // Block 1: a pick toggles on; nothing is sent.
     fireEvent.click(within(block1).getByRole("button", { name: "Pro" }));
     expect(pressed(block1, "Pro")).toBe("true");
-    expect(fake.composer.draft.text).toBe("Thanks!\n\nPro");
-    // Block 2: the first edit of a field stages the whole Form, picked and not picked.
+    expect(shown()).toBe("[Pro]\nThanks!");
+    // Block 2: the first edit of a field stages the whole Form, picked and not picked, as one pill.
     fireEvent.click(within(block2).getByRole("checkbox", { name: "JSON" }));
-    expect(fake.composer.draft.text).toBe("Thanks!\n\nPro\nProject name: —\nWhich formats? JSON (not: CSV, XLSX)");
+    expect(shown()).toBe("[Pro]\n[Project name: —\nWhich formats? JSON (not: CSV, XLSX)]\nThanks!");
+    expect(fake.composer.draft.mentions.filter(isAnswerPill).map((pill) => pill.label)).toEqual([
+      "Pro",
+      "Project name: — · Which formats? JSON (not: CSV, XLSX)",
+    ]);
     fireEvent.change(within(block2).getByLabelText("Project name"), { target: { value: "Orbit" } });
     // Typing waits for a pause.
-    expect(fake.composer.draft.text).toContain("Project name: —");
+    expect(shown()).toContain("Project name: —");
     await wait(350);
-    expect(fake.composer.draft.text).toBe("Thanks!\n\nPro\nProject name: Orbit\nWhich formats? JSON (not: CSV, XLSX)");
+    expect(shown()).toBe("[Pro]\n[Project name: Orbit\nWhich formats? JSON (not: CSV, XLSX)]\nThanks!");
     expect(within(block2).getByText("In your message")).toBeTruthy();
 
-    // The user writes on after the block, with a mention pill.
+    // The user writes on below, with a mention pill of their own.
     act(() =>
-      fake.edit(({ text }) => {
+      fake.edit(({ text, mentions }) => {
         const added = `${text}\n\nAsk @Sam`;
-        return { text: added, mentions: [{ from: added.length - 4, to: added.length, label: "@Sam", kind: "thread", threadId: "thr_sam" }] };
+        return { text: added, mentions: [...mentions, { from: added.length - 4, to: added.length, label: "@Sam", kind: "thread", threadId: "thr_sam" }] };
       }),
     );
-    // Changing the pick rewrites the block in place: the user's text stays, the mention moves with it.
+    // Changing the pick swaps its pill: the user's text stays, their mention moves with it.
     fireEvent.click(within(block1).getByRole("button", { name: "Basic" }));
     expect(pressed(block1, "Basic")).toBe("true");
     expect(pressed(block1, "Pro")).toBe("false");
+    expect(shown()).toBe("[Basic]\n[Project name: Orbit\nWhich formats? JSON (not: CSV, XLSX)]\nThanks!\n\nAsk @Sam");
     const draft = fake.composer.draft;
-    expect(draft.text).toBe("Thanks!\n\nBasic\nProject name: Orbit\nWhich formats? JSON (not: CSV, XLSX)\n\nAsk @Sam");
-    expect(draft.mentions).toEqual([{ from: draft.text.length - 4, to: draft.text.length, label: "@Sam", kind: "thread", threadId: "thr_sam" }]);
-    expect(draft.text.slice(draft.mentions[0].from, draft.mentions[0].to)).toBe("@Sam");
-    // Picking it again takes it out of the block, and nothing else.
+    const sam = draft.mentions.find((mention) => mention.label === "@Sam");
+    expect(sam && draft.text.slice(sam.from, sam.to)).toBe("@Sam");
+    // Picking it again takes its pill out, and nothing else.
     fireEvent.click(within(block1).getByRole("button", { name: "Basic" }));
     expect(pressed(block1, "Basic")).toBe("false");
-    expect(fake.composer.draft.text).toBe("Thanks!\n\nProject name: Orbit\nWhich formats? JSON (not: CSV, XLSX)\n\nAsk @Sam");
+    expect(shown()).toBe("[Project name: Orbit\nWhich formats? JSON (not: CSV, XLSX)]\nThanks!\n\nAsk @Sam");
     expect(bb.send).not.toHaveBeenCalled();
   });
 
-  it("deselects every answer when the user deletes the block from the draft, and leaves their text alone", async () => {
+  it("withdraws the answer of a pill the user deletes, keeps the others and leaves their text alone", () => {
     act(() => fake.edit(() => ({ text: "Hi" })));
     fireEvent.click(within(block1).getByRole("button", { name: "Pro" }));
     fireEvent.click(within(block2).getByRole("checkbox", { name: "CSV" }));
-    expect(fake.composer.draft.text).toBe("Hi\n\nPro\nProject name: —\nWhich formats? CSV (not: JSON, XLSX)");
+    expect(shown()).toBe(`[Pro]\n[${FORM_CSV}]\nHi`);
 
-    act(() => fake.edit(() => ({ text: "Hi" })));
+    deletePill("Pro");
     expect(pressed(block1, "Pro")).toBe("false");
+    expect(within(block2).getByText("In your message")).toBeTruthy();
+    expect(shown()).toBe(`[${FORM_CSV}]\nHi`);
+
+    deletePill("Project name");
     expect(within(block2).queryByText("In your message")).toBeNull();
-    expect(fake.composer.draft.text).toBe("Hi");
+    expect(shown()).toBe("Hi");
     // The fields keep what the user set; the next edit stages the Form afresh.
     fireEvent.click(within(block2).getByRole("checkbox", { name: "JSON" }));
-    expect(fake.composer.draft.text).toBe("Hi\n\nProject name: —\nWhich formats? CSV, JSON (not: XLSX)");
+    expect(shown()).toBe("[Project name: —\nWhich formats? CSV, JSON (not: XLSX)]\nHi");
   });
 
-  it("treats an edited block as the user's text and writes a fresh block after it", () => {
+  it("keeps what the user types below the pills when a pick changes, even text that repeats an answer", () => {
     fireEvent.click(within(block1).getByRole("button", { name: "Pro" }));
-    act(() => fake.edit(() => ({ text: "Pro, unless Basic has SSO" })));
-    // The answer stays picked: the user's words still say it.
+    expect(shown()).toBe("[Pro]\n");
+    fake.type("Pro, unless Basic has SSO");
     expect(pressed(block1, "Pro")).toBe("true");
-    fireEvent.click(within(block2).getByRole("checkbox", { name: "XLSX" }));
-    expect(fake.composer.draft.text).toBe("Pro, unless Basic has SSO\n\nPro\nProject name: —\nWhich formats? XLSX (not: CSV, JSON)");
+    fireEvent.click(within(block1).getByRole("button", { name: "Basic" }));
+    expect(shown()).toBe("[Basic]\nPro, unless Basic has SSO");
   });
 
   it("folds both blocks into their sent answers once the user sends the draft", async () => {
     fireEvent.click(within(block1).getByRole("button", { name: "Pro" }));
     fireEvent.click(within(block2).getByRole("checkbox", { name: "CSV" }));
     act(() => fake.send());
-    expect(fake.sent.map((draft) => draft.text)).toEqual(["Pro\nProject name: —\nWhich formats? CSV (not: JSON, XLSX)"]);
+    expect(fake.sent.map((draft) => shown(draft))).toEqual([`[Pro]\n[${FORM_CSV}]\n`]);
     // Block 1: the choice folds into the line of what was sent.
     await wait(250);
     expect(within(block1).getByRole("status").textContent).toContain("Pro");
@@ -301,32 +340,23 @@ describe("the composer is the answer sheet", () => {
   it("restores the picks after a reload from a fresh store, the sheet in localStorage and the draft BB kept", async () => {
     act(() => fake.edit(() => ({ text: "Hi" })));
     fireEvent.click(within(block1).getByRole("button", { name: "Pro" }));
-    const kept = fake.composer.draft.text;
+    const kept = fake.composer.draft;
     cleanup();
     // A fresh page: new modules (an empty sheet registry), a new composer handle holding the draft BB kept.
     vi.resetModules();
     const { SlotFence: Fresh } = await import("./SlotFence");
     fake = fakeComposer(`thr_${thread}`);
     bb.composers = fake;
-    act(() => fake.edit(() => ({ text: kept })));
+    act(() => fake.edit(() => ({ text: kept.text, mentions: kept.mentions })));
     mountReply(`thr_${thread}`, Fresh);
-    expect(fake.composer.draft.text).toBe("Hi\n\nPro");
+    expect(shown()).toBe("[Pro]\nHi");
     expect(pressed(block1, "Pro")).toBe("true");
-    // The restored sheet still knows where its block stands: a switch rewrites it in place.
+    // The restored sheet still knows its pill: a switch replaces it in place.
     fireEvent.click(within(block1).getByRole("button", { name: "Basic" }));
-    expect(fake.composer.draft.text).toBe("Hi\n\nBasic");
+    expect(shown()).toBe("[Basic]\nHi");
   });
 
-  it("switching a pick rewrites only the sheet's block when the user typed the same answer after it", () => {
-    fireEvent.click(within(block1).getByRole("button", { name: "Pro" }));
-    expect(fake.composer.draft.text).toBe("Pro");
-    fake.type("\n\nPro");
-    expect(pressed(block1, "Pro")).toBe("true");
-    fireEvent.click(within(block1).getByRole("button", { name: "Basic" }));
-    expect(fake.composer.draft.text).toBe("Basic\n\nPro");
-  });
-
-  it("keeps a multi-paragraph TextArea answer one block: switching another pick never duplicates it", async () => {
+  it("keeps a multi-paragraph TextArea answer one pill: switching another pick never duplicates it", async () => {
     const message = { id: `thr_${thread}:assistant:7`, threadId: `thr_${thread}`, turnId: "turn", projectId: "project" };
     const notes = render(
       <SlotFence language="ui" status="closed" code={`$notes = ""\nForm([TextArea($notes, label: "Notes")])`} index={2} message={message} Original={() => <pre />} />,
@@ -334,15 +364,16 @@ describe("the composer is the answer sheet", () => {
     fireEvent.click(within(block1).getByRole("button", { name: "Pro" }));
     fireEvent.change(within(notes).getByLabelText("Notes"), { target: { value: "first\n\nsecond" } });
     await wait(350);
-    expect(fake.composer.draft.text).toBe("Pro\nNotes: first\n\nsecond");
+    expect(shown()).toBe("[Pro]\n[Notes: first\n\nsecond]\n");
+    expect(fake.composer.draft.mentions.filter(isAnswerPill).map((pill) => pill.label)).toEqual(["Pro", "Notes: first · second"]);
     fireEvent.click(within(block1).getByRole("button", { name: "Basic" }));
-    expect(fake.composer.draft.text).toBe("Basic\nNotes: first\n\nsecond");
+    expect(shown()).toBe("[Basic]\n[Notes: first\n\nsecond]\n");
   });
 
-  it("never counts a deleted block as sent when the user then sends something else", async () => {
+  it("never counts deleted pills as sent when the user then sends something else", async () => {
     act(() => fake.edit(() => ({ text: "Hi" })));
     fireEvent.click(within(block1).getByRole("button", { name: "Pro" }));
-    act(() => fake.edit(() => ({ text: "Hi" })));
+    act(() => fake.edit(() => ({ text: "Hi", mentions: [] })));
     act(() => fake.send());
     await wait(250);
     expect(fake.sent.map((draft) => draft.text)).toEqual(["Hi"]);
@@ -352,12 +383,12 @@ describe("the composer is the answer sheet", () => {
 
   it("doesn't send a pick the user cleared with the whole draft, beside a later one", async () => {
     fireEvent.click(within(block1).getByRole("button", { name: "Pro" }));
-    act(() => fake.edit(() => ({ text: "" })));
+    act(() => fake.edit(() => ({ text: "", mentions: [] })));
     fireEvent.click(within(block1).getByRole("button", { name: "Basic" }));
-    expect(fake.composer.draft.text).toBe("Basic");
+    expect(shown()).toBe("[Basic]\n");
     act(() => fake.send());
     await wait(250);
-    expect(fake.sent.map((draft) => draft.text)).toEqual(["Basic"]);
+    expect(fake.sent.map((draft) => shown(draft))).toEqual(["[Basic]\n"]);
     expect(within(block1).getByRole("status").textContent).toContain("Basic");
     expect(within(block1).getByRole("status").textContent).not.toContain("Pro");
   });
@@ -384,11 +415,11 @@ describe("the composer is the answer sheet", () => {
     const name = within(block2).getByLabelText("Project name");
     fireEvent.change(name, { target: { value: "Orbit" } });
     fireEvent.focusOut(name);
-    expect(fake.composer.draft.text).toBe("Project name: Orbit\nWhich formats? CSV (not: JSON, XLSX)");
+    expect(shown()).toBe("[Project name: Orbit\nWhich formats? CSV (not: JSON, XLSX)]\n");
     fireEvent.change(name, { target: { value: "Orbital" } });
     fireEvent.keyDown(document.body, { key: "Enter" });
     act(() => fake.send());
-    expect(fake.sent.map((draft) => draft.text)).toEqual(["Project name: Orbital\nWhich formats? CSV (not: JSON, XLSX)"]);
+    expect(fake.sent.map((draft) => shown(draft))).toEqual(["[Project name: Orbital\nWhich formats? CSV (not: JSON, XLSX)]\n"]);
   });
 
   it("stages a Form only on the user's own edit, never because the sheet's entry changed elsewhere", () => {
@@ -398,16 +429,16 @@ describe("the composer is the answer sheet", () => {
     const [staged] = sheet.snapshot(block).staged.values();
     // Another writer (a second window, say) replaces the entry.
     act(() => sheet.stage({ ...staged, text: "Elsewhere: yes" }));
-    expect(fake.composer.draft.text).toBe("Elsewhere: yes");
+    expect(shown()).toBe("[Elsewhere: yes]\n");
     // Renders, draft changes and time pass: the Form doesn't write itself back.
-    act(() => fake.edit(({ text }) => ({ text: `${text}\n\nok` })));
-    expect(fake.composer.draft.text).toBe("Elsewhere: yes\n\nok");
+    fake.type("ok");
+    expect(shown()).toBe("[Elsewhere: yes]\nok");
     expect([...sheet.snapshot(block).staged.values()].map((item) => item.text)).toEqual(["Elsewhere: yes"]);
   });
 
   it("marks nothing sent when the user clears the draft, attaches a file and sends", async () => {
     fireEvent.click(within(block1).getByRole("button", { name: "Pro" }));
-    act(() => fake.edit(() => ({ text: "" })));
+    act(() => fake.edit(() => ({ text: "", mentions: [] })));
     act(() => fake.addAttachment());
     expect(pressed(block1, "Pro")).toBe("false");
     act(() => fake.send());
@@ -419,10 +450,9 @@ describe("the composer is the answer sheet", () => {
   it("writes a Form's pending typing when BB starts submitting, though the draft object is the same", () => {
     fireEvent.click(within(block2).getByRole("checkbox", { name: "CSV" }));
     fireEvent.change(within(block2).getByLabelText("Project name"), { target: { value: "Orbit" } });
-    const before = fake.composer.draft;
-    expect(before.text).toContain("Project name: —");
+    expect(shown()).toContain("Project name: —");
     act(() => fake.startSubmit());
-    expect(fake.composer.draft.text).toBe("Project name: Orbit\nWhich formats? CSV (not: JSON, XLSX)");
+    expect(shown()).toBe("[Project name: Orbit\nWhich formats? CSV (not: JSON, XLSX)]\n");
   });
 
   it("sends a pick at once only where the thread has no composer", async () => {
@@ -478,7 +508,7 @@ describe("with the sendDirectly setting on", () => {
 
   it("stages picks into the composer again once the setting is off", () => {
     fireEvent.click(within(block1).getByRole("button", { name: "Pro" }));
-    expect(fake.composer.draft.text).toBe("Pro");
+    expect(shown()).toBe("[Pro]\n");
     expect(bb.send).not.toHaveBeenCalled();
   });
 });

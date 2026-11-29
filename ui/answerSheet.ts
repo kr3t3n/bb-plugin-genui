@@ -1,6 +1,7 @@
 // The answer sheet: every reply choice and Form edit in a thread's blocks is
-// staged here, and the sheet keeps one plain-text "answers block" in the
-// thread's composer draft in step with it. Nothing a user picks is sent on its
+// staged here, and the sheet keeps one mention pill per answer at the top of
+// the thread's composer draft in step with it (fork change: pills replace the
+// upstream plain-text "answers block"; core/answerPills.ts). Nothing a user picks is sent on its
 // own: they send with BB's own send button, with whatever they type around
 // the block. Blocks are separate React roots (one per fence), so the sheet
 // is a module-level store per thread that each block subscribes to. The
@@ -8,7 +9,8 @@
 // edits) are in core/answers.ts.
 import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import type { PluginComposerApi } from "@get-bb/plugin-sdk/app";
-import { answersText, trackBlock, writeBlock, type StagedEntry, type WrittenBlock } from "../core/answers";
+import type { StagedEntry } from "../core/answers";
+import { decodePill, pillIds, pillsFor, writePills } from "../core/answerPills";
 
 /** What a question's control shows as picked: a button's key, a row's index, `true` for a touched Form or an approved Plan. */
 export type Selection = string | number | boolean;
@@ -41,9 +43,8 @@ export interface BlockAnswers {
 /** The sheet as kept in localStorage: read once on load, written on every change. */
 interface Saved {
   readonly entries: readonly SheetEntry[];
-  readonly written: WrittenBlock | null;
-  /** The draft text `written` stands in. */
-  readonly base: string | null;
+  /** The item ids of the pills the sheet last wrote, in order; null when the draft holds none. */
+  readonly pills: readonly string[] | null;
   readonly sending: boolean;
 }
 
@@ -62,11 +63,6 @@ function readEntry(value: unknown): SheetEntry | null {
   return strings && numbers && reply && isSelection(entry.selection) ? (entry as unknown as SheetEntry) : null;
 }
 
-function readWritten(value: unknown): WrittenBlock | null {
-  if (typeof value !== "object" || value === null) return null;
-  const { text, from, to } = value as Record<string, unknown>;
-  return typeof text === "string" && typeof from === "number" && typeof to === "number" ? { text, from, to } : null;
-}
 
 /** A saved sheet from its JSON; null for anything else (an older format, damage). */
 function readSaved(raw: string | null): Saved | null {
@@ -78,13 +74,12 @@ function readSaved(raw: string | null): Saved | null {
     return null;
   }
   if (typeof saved !== "object" || saved === null) return null;
-  const { entries, written, base, sending } = saved as Record<string, unknown>;
+  const { entries, pills, sending } = saved as Record<string, unknown>;
   if (!Array.isArray(entries)) return null;
-  const block = readWritten(written);
   return {
     entries: entries.flatMap((item) => readEntry(item) ?? []),
-    written: block,
-    base: block !== null && typeof base === "string" ? base : null,
+    // A sheet saved by upstream (a text block) has no pills: its block stays in the draft as the user's text.
+    pills: Array.isArray(pills) && pills.every((id) => typeof id === "string") ? pills : null,
     sending: sending === true,
   };
 }
@@ -139,10 +134,8 @@ interface Attached {
 
 export class AnswerSheet {
   private entries: SheetEntry[] = [];
-  /** The answers block the sheet wrote and where it stands in `base`; null when the draft holds none of it. */
-  private written: WrittenBlock | null = null;
-  /** The draft text the sheet last saw (or wrote) with its block in it. */
-  private base: string | null = null;
+  /** The item ids of the pills the sheet last wrote (or saw), in order; null when the draft holds none. */
+  private pills: readonly string[] | null = null;
   /**
    * The draft emptied with the block in it, and BB wasn't (yet) seen
    * submitting: the answers stay staged until the send is confirmed
@@ -159,7 +152,7 @@ export class AnswerSheet {
   private readonly attached: Attached[] = [];
   /** The last draft `observe` read, so the same draft is never judged twice. */
   private lastDraft: unknown = null;
-  /** The draft text a write replaced, until the write shows: a draft still reading so is stale, not an edit. */
+  /** The pills a write replaced, until the write shows: a draft still holding them is stale, not an edit. */
   private pendingBefore: string | null = null;
 
   /**
@@ -171,8 +164,7 @@ export class AnswerSheet {
     const saved = storageKey === null ? null : readSaved(readItem(storageKey));
     if (saved === null) return;
     this.entries = [...saved.entries];
-    this.written = saved.written;
-    this.base = saved.base;
+    this.pills = saved.pills;
     this.sending = saved.sending;
     this.seq = Math.max(0, ...this.entries.map((entry) => entry.seq + 1));
   }
@@ -251,13 +243,12 @@ export class AnswerSheet {
   }
 
   /**
-   * Follows the block through the composer's draft: the composer is the
-   * truth for what will be sent. Text typed beside the block moves it; an
-   * edit inside it (or one that can't be told apart from the user's own
-   * text) makes it the user's, and the next change writes a fresh block; a
-   * deletion withdraws its answers. A draft emptied while BB submits is the
-   * send; emptied otherwise, it waits to see which it was. A send that
-   * starts first writes any Form answer still waiting out its typing pause.
+   * Follows the pills through the composer's draft: the composer is the
+   * truth for what will be sent. A pill the user deleted withdraws its
+   * answer; text typed around the pills is the user's. A draft emptied while
+   * BB submits is the send; emptied otherwise, it waits to see which it was.
+   * A send that starts first writes any Form answer still waiting out its
+   * typing pause.
    */
   observe(composer: PluginComposerApi): void {
     if (composer !== this.composer()) return;
@@ -273,42 +264,40 @@ export class AnswerSheet {
       if (!empty) this.commit(this.confirmDeletion());
       return;
     }
-    if (this.written === null || this.base === null) return;
-    if (this.pendingBefore !== null && draft.text === this.pendingBefore) return;
+    if (this.pills === null) return;
+    const present = pillIds(draft.mentions);
+    const seen = present.join("\n");
+    // The draft still holds what the last write replaced: it has not shown yet.
+    if (this.pendingBefore !== null && seen === this.pendingBefore) return;
     this.pendingBefore = null;
-    const tracked = trackBlock(this.base, draft, this.written);
-    if (tracked.kind === "present") {
-      this.written = { text: this.written.text, from: tracked.from, to: tracked.to };
-      this.base = draft.text;
-      this.persist();
-      return;
-    }
-    this.written = null;
-    this.base = null;
-    if (tracked.kind === "edited") {
-      this.persist();
-      return;
-    }
-    if (empty && submitting) {
+    if (seen === this.pills.join("\n")) return;
+    if (present.length === 0 && empty && submitting) {
       this.submitted();
       return;
     }
-    if (empty) {
+    if (present.length === 0 && empty) {
+      this.pills = null;
       this.sending = true;
       this.commit(null);
       return;
     }
-    const blocks = this.entries.map((entry) => entry.block);
-    this.entries = [];
-    this.commit(blocks);
+    // The pills the user deleted withdraw their answers; the rest stay.
+    const kept = new Set(present.map((id) => decodePill(id)?.key).filter((key): key is string => key !== undefined));
+    const gone = this.entries.filter((entry) => !kept.has(keyOf(entry)));
+    this.pills = present.length === 0 ? null : present;
+    if (gone.length === 0) {
+      this.persist();
+      return;
+    }
+    this.entries = this.entries.filter((entry) => kept.has(keyOf(entry)));
+    this.commit([...new Set(gone.map((entry) => entry.block))]);
   }
 
   /** The user sent the draft: every staged answer becomes its block's sent answer. */
   submitted(): void {
     const sent = this.entries;
     this.entries = [];
-    this.written = null;
-    this.base = null;
+    this.pills = null;
     this.sending = false;
     this.pendingBefore = null;
     const blocks = [...new Set(sent.map((entry) => entry.block))];
@@ -378,26 +367,18 @@ export class AnswerSheet {
     const composer = this.composer();
     // While an emptied draft may be the send, the answers are not written back into it.
     if (composer === null || this.sending) return;
-    const next = answersText(this.entries);
-    if (next === (this.written?.text ?? null)) return;
+    const next = pillsFor(this.entries, keyOf);
+    const ids = next.map((pill) => pill.id);
+    if (this.pills !== null && ids.join("\n") === this.pills.join("\n")) return;
+    if (this.pills === null && ids.length === 0) return;
     try {
       composer.replace((draft) => {
-        // Follow the block through what the user typed since the sheet last looked.
-        let at: { from: number; to: number } | null = null;
-        if (this.written !== null && this.base !== null) {
-          const tracked = trackBlock(this.base, draft, this.written);
-          if (tracked.kind === "present") at = { from: tracked.from, to: tracked.to };
-        }
-        const result = writeBlock(draft, at, next);
-        if (result === null) {
-          this.written = at === null || next === null ? null : { text: next, ...at };
-          this.base = this.written === null ? null : draft.text;
-          return draft;
-        }
-        this.written = result.at === null || next === null ? null : { text: next, ...result.at };
-        this.base = this.written === null ? null : result.text;
-        this.pendingBefore = draft.text;
-        return { text: result.text, mentions: result.mentions };
+        const before = pillIds(draft.mentions);
+        const result = writePills(draft, next);
+        this.pills = ids.length === 0 ? null : ids;
+        if (result === null) return draft;
+        this.pendingBefore = before.join("\n");
+        return { text: result.text, mentions: result.mentions as typeof draft.mentions };
       });
     } catch {
       // The draft is gone (BB says so by throwing): nothing to keep in step.
@@ -406,7 +387,7 @@ export class AnswerSheet {
 
   private persist(): void {
     if (this.storageKey === null) return;
-    const saved: Saved = { entries: this.entries, written: this.written, base: this.base, sending: this.sending };
+    const saved: Saved = { entries: this.entries, pills: this.pills, sending: this.sending };
     writeItem(this.storageKey, saved);
   }
 }
