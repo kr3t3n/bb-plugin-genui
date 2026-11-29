@@ -2,10 +2,10 @@
 // through LiveUi, ```app renders a sandboxed HTML app. Both the BB fence slot
 // and the DOM overlay mount this, so they behave the same.
 import { memo, useCallback, useMemo, useRef } from "react";
-import { useBbNavigate, useComposers, useSdk, type PluginComposerApi } from "@get-bb/plugin-sdk/app";
+import { useBbNavigate, useComposers, useSdk, useSettings, type PluginComposerApi } from "@get-bb/plugin-sdk/app";
 import { compileStreaming } from "../core";
 import { AppBlock } from "./AppBlock";
-import { LiveUi, RenderFailure, sendThroughComposer } from "./LiveUi";
+import { LiveUi, RenderFailure, sendsDirectly, sendThroughComposer } from "./LiveUi";
 import { useAudioLoader, useImageLoader, useLoadedData, useTextLoader } from "./useLoadedData";
 import { useSuperseded } from "./useSuperseded";
 
@@ -27,16 +27,23 @@ export function useThreadActions(): ThreadActions {
   composers.current = useComposers();
   const sdk = useSdk();
   const navigate = useBbNavigate();
+  // Read through a ref so a settings change does not re-render every block.
+  const settings = useSettings();
+  const direct = useRef(false);
+  direct.current = sendsDirectly(settings.values);
   const send = useCallback(
     async (threadId: string, text: string) => {
+      const post = async (message: string) => {
+        await sdk.threads.send({ threadId, mode: "queue-if-active", input: [{ type: "text", text: message, mentions: [] }] });
+      };
       const composer = composers.current.find(
         (candidate) => candidate.scope.kind === "thread" && candidate.scope.threadId === threadId,
       );
       if (composer !== undefined) {
-        await sendThroughComposer(composer, text);
+        await sendThroughComposer(composer, text, { sendDirectly: direct.current, post });
         return;
       }
-      await sdk.threads.send({ threadId, mode: "queue-if-active", input: [{ type: "text", text, mentions: [] }] });
+      await post(text);
     },
     [sdk],
   );

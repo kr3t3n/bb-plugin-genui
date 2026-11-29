@@ -13,6 +13,7 @@ import { geocodeUrl, locatedSchema, pickLocation, type Located } from "./geocode
 import { declaresImage, sniffImage } from "./image";
 import { safeGet, type Fetched, type GetOptions } from "./net";
 import { setTimeout as sleep } from "node:timers/promises";
+import { UI_SETTINGS } from "../settings";
 
 export const MAX_REMOTE_IMAGE_BYTES = 5 * 1024 * 1024;
 const CACHE_BYTES = 128 * 1024 * 1024;
@@ -97,7 +98,8 @@ export interface WebLookups {
 }
 
 export function createWebLookups(bb: BbPluginApi): WebLookups {
-  const settings = bb.settings.define(WEB_SETTINGS);
+  // One define call for every plugin setting; UI_SETTINGS are only read by the frontend.
+  const settings = bb.settings.define({ ...WEB_SETTINGS, ...UI_SETTINGS });
   let migrated: Database.Database | null = null;
   const cache = new WebCache(() => {
     const db = bb.storage.database();

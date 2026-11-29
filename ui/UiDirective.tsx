@@ -2,10 +2,10 @@
 // show_ui tool, so replies written during the pilot keep rendering. New
 // replies write ```ui blocks instead (FenceOverlay).
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { useComposer, useRpc, type PluginMessageDirectiveProps } from "@get-bb/plugin-sdk/app";
+import { useComposer, useRpc, useSdk, useSettings, type PluginMessageDirectiveProps } from "@get-bb/plugin-sdk/app";
 import { compile } from "../core";
 import type { rpcContract } from "../server";
-import { LiveUi, RenderFailure, sendThroughComposer } from "./LiveUi";
+import { LiveUi, RenderFailure, sendsDirectly, sendThroughComposer } from "./LiveUi";
 import { useAudioLoader, useImageLoader, useLoadedData, useTextLoader } from "./useLoadedData";
 import { useSuperseded } from "./useSuperseded";
 
@@ -70,7 +70,18 @@ function StoredUi({
   }, [rpc, id]);
   const source = load.status === "ready" ? load.source : "";
   const compiled = useMemo(() => compile(source), [source]);
-  const send = useCallback((text: string) => sendThroughComposer(composer, text), [composer]);
+  const sdk = useSdk();
+  const sendDirectly = sendsDirectly(useSettings().values);
+  const send = useCallback(
+    (text: string) =>
+      sendThroughComposer(composer, text, {
+        sendDirectly,
+        post: async (message) => {
+          await sdk.threads.send({ threadId, mode: "queue-if-active", input: [{ type: "text", text: message, mentions: [] }] });
+        },
+      }),
+    [composer, sdk, threadId, sendDirectly],
+  );
   const data = useLoadedData({ threadId }, compiled.program);
   const loadImage = useImageLoader({ threadId });
   const readText = useTextLoader({ threadId });

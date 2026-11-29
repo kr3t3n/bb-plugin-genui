@@ -25,16 +25,38 @@ const MOUNTED = new Set<string>();
 /** Long enough to cover the remount's first commit, short enough for the user's next action to animate. */
 const REMOUNT_QUIET_MS = 300;
 
-/** Posts `text` as the user's next message, or appends it to a draft the user is writing. */
-export async function sendThroughComposer(composer: PluginComposerApi, text: string): Promise<void> {
-  if (composer.isEmpty) {
-    composer.insert(text);
-    await composer.submit({ experimental_data: { source: "genui" } });
+/** The plugin setting that decides what a Send action (a button, a form) does. */
+export const SEND_DIRECTLY_SETTING = "sendDirectly";
+
+/** Reads the "send directly" setting. Off (put the text in the composer) unless the user turned it on. */
+export function sendsDirectly(values: Record<string, string | number | boolean> | undefined): boolean {
+  return values?.[SEND_DIRECTLY_SETTING] === true;
+}
+
+/**
+ * Delivers the text of a Send action.
+ * - The user is writing a draft: the text is appended to it, never sent.
+ * - `sendDirectly` off: the text goes into the empty composer for the user to edit and send.
+ * - `sendDirectly` on: the text is posted with `post` and the composer stays empty.
+ */
+export async function sendThroughComposer(
+  composer: PluginComposerApi,
+  text: string,
+  options: { sendDirectly: boolean; post: (text: string) => Promise<void> },
+): Promise<void> {
+  if (!composer.isEmpty) {
+    composer.insert(text, { at: "end", block: true });
+    composer.focus();
+    toast("Added to your draft");
     return;
   }
-  composer.insert(text, { at: "end", block: true });
+  if (options.sendDirectly) {
+    await options.post(text);
+    return;
+  }
+  composer.insert(text);
   composer.focus();
-  toast("Added to your draft");
+  toast("Added to the message box. Press Enter to send.");
 }
 
 /** Values the user changed earlier for this UI, from localStorage. */
