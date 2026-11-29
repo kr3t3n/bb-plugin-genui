@@ -231,7 +231,8 @@ function SendButton({ message, label, icon, primary = false }: { message: string
         )}
       >
         <Icon name={answered || pressed ? "Check" : icon} aria-hidden className="size-3.5 shrink-0" />
-        <span className="truncate">{pressed ? `${label}: in your message` : answered ? "Sent" : label}</span>
+        <span className="truncate">{answered && !pressed ? "Sent" : label}</span>
+        {pressed ? <span className="sr-only">: in your message</span> : null}
         {answered && !pressed ? null : <ActionGlyph name="Sent" />}
       </BaseButton>
     </ActionHint>

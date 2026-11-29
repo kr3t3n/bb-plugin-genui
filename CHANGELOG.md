@@ -9,6 +9,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Added
 - A *Send button replies directly* setting (`sendDirectly`, off by default). Off, a pick goes into your message box as in 0.3.0. On, each pick is sent at once as its own message, the message box is left as it is, and a Form gets a *Send* button: the same behaviour as a thread with no composer on screen.
 
+### Changed
+- In a thread, the "In your message" line under an answered question and the ": in your message" suffix on a Findings button are for screen readers only. The pick shows as selected, and the answer is in the message box. The gallery still shows "Would go in your message".
+
 ## [0.3.2] - 2026-11-07
 
 ### Fixed

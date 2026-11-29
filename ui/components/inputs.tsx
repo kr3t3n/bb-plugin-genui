@@ -494,9 +494,18 @@ export function SentLine({ text }: { text: string | null }) {
 /**
  * The one cue under a question whose answer is staged: it is in the user's
  * message, and goes when they send it. In the gallery, where it would go.
+ * In a thread it is for screen readers only: the pick shows as selected and
+ * the user sees the answer in the message box (fork change).
  */
 export function InMessageLine() {
   const { target } = useAnswers();
+  if (target !== "gallery") {
+    return (
+      <p role="status" className="sr-only">
+        In your message
+      </p>
+    );
+  }
   return (
     <p role="status" className="m-0 flex min-w-0 items-center gap-1.5 text-xs leading-4 text-muted-foreground">
       <Icon name="CornerDownRight" aria-hidden className="size-3.5 shrink-0" />
