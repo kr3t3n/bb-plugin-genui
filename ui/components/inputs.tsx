@@ -524,10 +524,11 @@ const CHOICE_FADE_MS = 200;
  * and, once its fade has run, gone. Choices closed before they mounted are
  * gone at once; ones closed on screen fade first.
  */
-export function useClosedChoices(question: string): { closed: boolean; gone: boolean } {
+export function useClosedChoices(question: string, answered = false): { closed: boolean; gone: boolean } {
   const { superseded } = useUiRuntime();
   const { sent } = useAnswers();
-  const closed = questionClosed(sent, question, superseded);
+  // `answered`: a multi-select whose members' answers were sent (fork change).
+  const closed = answered || questionClosed(sent, question, superseded);
   const [gone, setGone] = useState(closed);
   useEffect(() => {
     if (!closed) {
@@ -553,43 +554,65 @@ function answerTexts(props: Props): string[] {
   return list(props.action).flatMap((action) => (isAction(action) && action.type === "send" ? [action.text] : []));
 }
 
+/** The question of one choice button in a group (fork change: each button answers on its own). */
+export function memberQuestion(group: string, key: string): string {
+  return `${group}#${key}`;
+}
+
+/** The group's sent answers, its own members' first; an answer sent before answers were staged counts too. */
+function sentForGroup(
+  sent: readonly { readonly question: string | null; readonly text: string }[] | null,
+  group: string,
+  matches: (text: string) => boolean,
+): { readonly question: string | null; readonly text: string }[] {
+  const own = (sent ?? []).filter((answer) => answer.question === group || (answer.question?.startsWith(`${group}#`) ?? false));
+  if (own.length > 0) return own;
+  const legacy = sentFor(sent, group, matches);
+  return legacy === null || legacy.question !== null ? [] : [legacy];
+}
+
 /**
- * A run of consecutive Buttons: one wrapping row, and one question. Its
- * choice buttons (Send, or no action) are a single-select toggle: a pick
- * stages its answer in the user's message (useAnswers), picking it again
- * withdraws it, a sibling switches. Once the answer is sent they fold into
- * one line showing it, and once the thread moved on without one they leave.
- * Other buttons (links, copies, local state) run at once and stay.
- * `question` names it where the buttons' keys are not node keys.
+ * A run of consecutive Buttons: one wrapping row. Fork change: its choice
+ * buttons (Send, or no action) are a multi-select. Each pick stages its own
+ * answer in the user's message (useAnswers) as its own pill, picking it
+ * again withdraws only that one, and picking another adds to it. Once any of
+ * them is sent the row folds into one line showing what was sent, and once
+ * the thread moved on without one it leaves. Other buttons (links, copies,
+ * local state) run at once and stay. `question` names it where the buttons'
+ * keys are not node keys.
  */
 export function ButtonGroup({ buttons, question: given }: { buttons: readonly GroupedButton[]; question?: string }) {
   const { staged, sent, stage } = useAnswers();
   const question = given ?? `buttons:${buttons[0]?.key ?? ""}`;
+  const members = buttons.map((button) => memberQuestion(question, button.key));
   const texts = buttons.map(({ props }) => answerTexts(props));
   const choice = texts.map((answers) => answers.length > 0);
-  const { closed, gone } = useClosedChoices(question);
-  const answered = sentFor(sent, question, (answer) => texts.some((answers) => answers.includes(answer)));
-  const entry = staged.get(question);
-  const picked = entry === undefined ? -1 : buttons.findIndex((button) => button.key === entry.selection);
-  const pickedText = picked === -1 ? null : texts[picked].join("\n");
+  const answered = sentForGroup(sent, question, (answer) => texts.some((answers) => answers.includes(answer)));
+  const { closed, gone } = useClosedChoices(question, answered.length > 0);
+  const entries = members.map((member) => staged.get(member));
+  const pickedTexts = texts.map((answers) => answers.join("\n"));
   // A picked button whose Send reads state that changed since: its answer follows.
   useEffect(() => {
-    if (closed || entry === undefined || pickedText === null || pickedText === entry.text) return;
-    stage(question, { text: pickedText, selection: entry.selection });
-  }, [closed, entry, pickedText, question, stage]);
+    if (closed) return;
+    entries.forEach((entry, index) => {
+      if (entry === undefined || pickedTexts[index] === entry.text) return;
+      stage(members[index], { text: pickedTexts[index], selection: entry.selection });
+    });
+  }, [closed, entries, pickedTexts, members, stage]);
   // The sent line shows beside the question it answered; other runs just fold away.
-  const sentHere = answered !== null && gone;
+  const sentHere = answered.length > 0 && gone;
   const shown = choice.some((isChoice) => !(isChoice && gone));
   if (!sentHere && !shown) return null;
   return (
     <div data-button-group="" data-genui-question={choice.some(Boolean) ? question : undefined} className="flex min-w-0 flex-col gap-2">
-      {sentHere ? <SentLine text={answered.text} /> : null}
+      {sentHere ? <SentLine text={answered.map((answer) => answer.text).join(" · ")} /> : null}
       {shown ? (
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           {buttons.map((button, index) => {
             const leaving = choice[index] && closed;
             if (leaving && gone) return null;
             const open = choice[index] && !closed;
+            const pressed = entries[index] !== undefined;
             return (
               <div
                 key={button.key}
@@ -603,8 +626,8 @@ export function ButtonGroup({ buttons, question: given }: { buttons: readonly Gr
                   value={
                     open
                       ? {
-                          pressed: index === picked,
-                          toggle: (answer) => stage(question, index === picked ? null : { text: answer, selection: button.key }),
+                          pressed,
+                          toggle: (answer) => stage(members[index], pressed ? null : { text: answer, selection: button.key }),
                         }
                       : null
                   }
@@ -616,7 +639,8 @@ export function ButtonGroup({ buttons, question: given }: { buttons: readonly Gr
           })}
         </div>
       ) : null}
-      {entry !== undefined && !closed ? <InMessageLine /> : null}
+      {entries.some((entry) => entry !== undefined) && !closed ? <InMessageLine /> : null}
     </div>
   );
 }
+

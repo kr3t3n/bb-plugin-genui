@@ -21,7 +21,7 @@ import { isBinding, list, nodes, optionalText, type Props } from "../values";
 import { actionIntent, sendEffect, type SendEffect } from "./action-logic";
 import { cardOptions, followUpPrompts, sameColor, swatchColors, togglePick, type CardOption } from "./choose-logic";
 import { CheckMark, ErrorLine } from "./display";
-import { ActionHint, CAPTION, InMessageLine, SentLine, useClosedChoices } from "./inputs";
+import { ActionHint, CAPTION, InMessageLine, memberQuestion, SentLine, useClosedChoices } from "./inputs";
 import { useImageUrl, type ImageState } from "./media";
 import { reducedMotion, RISE, useEntrance } from "./motion";
 import { ExpandButton, useGroupPicture, ViewerGroup } from "./viewer";
@@ -383,20 +383,24 @@ function SwatchChip({
 // ── FollowUps ────────────────────────────────────────────────────────────────
 
 /**
- * Suggested next questions as quiet rows, and one question: a tap puts the
- * prompt in the user's message (single-select: tap again to take it out,
- * another to switch). Like a ButtonGroup's choices, they fold away once sent
+ * Suggested next questions as quiet rows. Fork change: a multi-select, each
+ * prompt its own question. A tap puts the prompt in the user's message as its
+ * own pill, tapping it again takes only that one out, and tapping another
+ * adds it. Like a ButtonGroup's choices, they fold away once any is sent
  * (leaving a "sent" line) or once the thread moved on.
  */
 export function FollowUps({ props }: { props: Props }) {
   const { staged, sent, target, stage } = useAnswers();
   const question = useContext(NodeKeyContext);
-  const { closed, gone } = useClosedChoices(question);
   const prompts = followUpPrompts(props.prompts);
-  const answered = sentFor(sent, question, (text) => prompts.includes(text));
-  if (gone) return answered === null ? null : <SentLine text={answered.text} />;
+  const memberOf = (prompt: string) => memberQuestion(question, prompt);
+  const own = (sent ?? []).filter((answer) => answer.question === question || (answer.question?.startsWith(`${question}#`) ?? false));
+  const legacy = own.length > 0 ? null : sentFor(sent, question, (text) => prompts.includes(text));
+  const answered = own.length > 0 ? own : legacy !== null && legacy.question === null ? [legacy] : [];
+  const { closed, gone } = useClosedChoices(question, answered.length > 0);
+  if (gone) return answered.length === 0 ? null : <SentLine text={answered.map((answer) => answer.text).join(" · ")} />;
   if (prompts.length === 0) return null;
-  const picked = staged.get(question)?.selection ?? null;
+  const pickedAny = prompts.some((prompt) => staged.has(memberOf(prompt)));
   return (
     <div data-genui-question={question} className="flex min-w-0 flex-col gap-2">
       <ul
@@ -407,22 +411,36 @@ export function FollowUps({ props }: { props: Props }) {
           closed && "opacity-0",
         )}
       >
-        {prompts.map((prompt) => (
-          <FollowUpRow
-            key={prompt}
-            prompt={prompt}
-            pressed={picked === prompt}
-            effect={sendEffect(target, !closed, picked === prompt)}
-            onPick={() => void stage(question, picked === prompt ? null : { text: prompt, selection: prompt })}
-          />
-        ))}
+        {prompts.map((prompt) => {
+          const member = memberOf(prompt);
+          const pressed = staged.has(member);
+          return (
+            <FollowUpRow
+              key={prompt}
+              prompt={prompt}
+              pressed={pressed}
+              effect={sendEffect(target, !closed, pressed)}
+              onPick={() => void stage(member, pressed ? null : { text: prompt, selection: prompt })}
+            />
+          );
+        })}
       </ul>
-      {picked !== null && !closed ? <InMessageLine /> : null}
+      {pickedAny && !closed ? <InMessageLine /> : null}
     </div>
   );
 }
 
-function FollowUpRow({ prompt, pressed, effect, onPick }: { prompt: string; pressed: boolean; effect: SendEffect; onPick: () => void }) {
+function FollowUpRow({
+  prompt,
+  pressed,
+  effect,
+  onPick,
+}: {
+  prompt: string;
+  pressed: boolean;
+  effect: SendEffect;
+  onPick: () => void;
+}) {
   const rise = useEntrance<HTMLLIElement>(RISE);
   return (
     <li ref={rise} className="min-w-0 border-t border-border/70">

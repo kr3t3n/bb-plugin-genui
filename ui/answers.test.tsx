@@ -279,15 +279,19 @@ describe("the composer holds the answers as pills", () => {
         return { text: added, mentions: [...mentions, { from: added.length - 4, to: added.length, label: "@Sam", kind: "thread", threadId: "thr_sam" }] };
       }),
     );
-    // Changing the pick swaps its pill: the user's text stays, their mention moves with it.
+    // A second button adds its own pill after the first: the user's text stays, their mention moves with it.
     fireEvent.click(within(block1).getByRole("button", { name: "Basic" }));
     expect(pressed(block1, "Basic")).toBe("true");
-    expect(pressed(block1, "Pro")).toBe("false");
-    expect(shown()).toBe("[Basic]\n[Project name: Orbit\nWhich formats? JSON (not: CSV, XLSX)]\nThanks!\n\nAsk @Sam");
+    expect(pressed(block1, "Pro")).toBe("true");
+    expect(shown()).toBe("[Pro]\n[Basic]\n[Project name: Orbit\nWhich formats? JSON (not: CSV, XLSX)]\nThanks!\n\nAsk @Sam");
     const draft = fake.composer.draft;
     const sam = draft.mentions.find((mention) => mention.label === "@Sam");
     expect(sam && draft.text.slice(sam.from, sam.to)).toBe("@Sam");
-    // Picking it again takes its pill out, and nothing else.
+    // Pressing one again takes only its pill out.
+    fireEvent.click(within(block1).getByRole("button", { name: "Pro" }));
+    expect(pressed(block1, "Pro")).toBe("false");
+    expect(pressed(block1, "Basic")).toBe("true");
+    expect(shown()).toBe("[Basic]\n[Project name: Orbit\nWhich formats? JSON (not: CSV, XLSX)]\nThanks!\n\nAsk @Sam");
     fireEvent.click(within(block1).getByRole("button", { name: "Basic" }));
     expect(pressed(block1, "Basic")).toBe("false");
     expect(shown()).toBe("[Project name: Orbit\nWhich formats? JSON (not: CSV, XLSX)]\nThanks!\n\nAsk @Sam");
@@ -313,13 +317,39 @@ describe("the composer holds the answers as pills", () => {
     expect(shown()).toBe("[Project name: —\nWhich formats? CSV, JSON (not: XLSX)]\nHi");
   });
 
-  it("keeps what the user types below the pills when a pick changes, even text that repeats an answer", () => {
+  it("keeps what the user types below the pills when picks change, even text that repeats an answer", () => {
     fireEvent.click(within(block1).getByRole("button", { name: "Pro" }));
     expect(shown()).toBe("[Pro]\n");
     fake.type("Pro, unless Basic has SSO");
     expect(pressed(block1, "Pro")).toBe("true");
     fireEvent.click(within(block1).getByRole("button", { name: "Basic" }));
+    expect(shown()).toBe("[Pro]\n[Basic]\nPro, unless Basic has SSO");
+    fireEvent.click(within(block1).getByRole("button", { name: "Pro" }));
     expect(shown()).toBe("[Basic]\nPro, unless Basic has SSO");
+  });
+
+  it("sends every button picked in a row and folds the row into one line with all of them", async () => {
+    fireEvent.click(within(block1).getByRole("button", { name: "Basic" }));
+    fireEvent.click(within(block1).getByRole("button", { name: "Pro" }));
+    // Press order, not the order on screen.
+    expect(shown()).toBe("[Basic]\n[Pro]\n");
+    act(() => fake.send());
+    expect(fake.sent.map((draft) => shown(draft))).toEqual(["[Basic]\n[Pro]\n"]);
+    await wait(250);
+    expect(within(block1).getByRole("status").textContent).toContain("Basic · Pro");
+    expect(within(block1).queryByRole("button", { name: "Basic" })).toBeNull();
+  });
+
+  it("adds every follow-up tapped, each as its own pill", () => {
+    const message = { id: `thr_${thread}:assistant:7`, threadId: `thr_${thread}`, turnId: "turn", projectId: "project" };
+    const follow = render(
+      <SlotFence language="ui" status="closed" code={`FollowUps(["Why?", "What next?"])`} index={2} message={message} Original={() => <pre />} />,
+    ).container;
+    fireEvent.click(within(follow).getByRole("button", { name: /What next\?/ }));
+    fireEvent.click(within(follow).getByRole("button", { name: /Why\?/ }));
+    expect(shown()).toBe("[What next?]\n[Why?]\n");
+    fireEvent.click(within(follow).getByRole("button", { name: /What next\?/ }));
+    expect(shown()).toBe("[Why?]\n");
   });
 
   it("folds both blocks into their sent answers once the user sends the draft", async () => {
@@ -351,12 +381,12 @@ describe("the composer holds the answers as pills", () => {
     mountReply(`thr_${thread}`, Fresh);
     expect(shown()).toBe("[Pro]\nHi");
     expect(pressed(block1, "Pro")).toBe("true");
-    // The restored sheet still knows its pill: a switch replaces it in place.
+    // The restored sheet still knows its pill: another pick is added after it.
     fireEvent.click(within(block1).getByRole("button", { name: "Basic" }));
-    expect(shown()).toBe("[Basic]\nHi");
+    expect(shown()).toBe("[Pro]\n[Basic]\nHi");
   });
 
-  it("keeps a multi-paragraph TextArea answer one pill: switching another pick never duplicates it", async () => {
+  it("keeps a multi-paragraph TextArea answer one pill: adding another pick never duplicates it", async () => {
     const message = { id: `thr_${thread}:assistant:7`, threadId: `thr_${thread}`, turnId: "turn", projectId: "project" };
     const notes = render(
       <SlotFence language="ui" status="closed" code={`$notes = ""\nForm([TextArea($notes, label: "Notes")])`} index={2} message={message} Original={() => <pre />} />,
@@ -367,7 +397,7 @@ describe("the composer holds the answers as pills", () => {
     expect(shown()).toBe("[Pro]\n[Notes: first\n\nsecond]\n");
     expect(fake.composer.draft.mentions.filter(isAnswerPill).map((pill) => pill.label)).toEqual(["Pro", "Notes: first · second"]);
     fireEvent.click(within(block1).getByRole("button", { name: "Basic" }));
-    expect(shown()).toBe("[Basic]\n[Notes: first\n\nsecond]\n");
+    expect(shown()).toBe("[Pro]\n[Basic]\n[Notes: first\n\nsecond]\n");
   });
 
   it("never counts deleted pills as sent when the user then sends something else", async () => {

@@ -205,9 +205,11 @@ export function LiveUi({
   const blockRoot = useRef<HTMLDivElement | null>(null);
   // A question's place in the block: document order of the controls on screen.
   const place = useCallback((question: string) => {
-    const placed = [...(blockRoot.current?.querySelectorAll("[data-genui-question]") ?? [])].findIndex(
-      (element) => element.getAttribute("data-genui-question") === question,
-    );
+    const elements = [...(blockRoot.current?.querySelectorAll("[data-genui-question]") ?? [])];
+    const find = (name: string) => elements.findIndex((element) => element.getAttribute("data-genui-question") === name);
+    let placed = find(question);
+    // A multi-select's pick ("group#key") sits where its group does; picks within it keep press order (fork change).
+    if (placed === -1 && question.includes("#")) placed = find(question.slice(0, question.lastIndexOf("#")));
     return placed === -1 ? UNPLACED : placed;
   }, []);
   const answers = useBlockAnswerTarget(target, stateKey, superseded === true, place);

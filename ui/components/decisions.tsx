@@ -450,9 +450,9 @@ function Verdict({ model, ranked }: { model: DecisionModel; ranked: readonly Ran
 /**
  * A weighted decision matrix: scores tinted by value, a weight stepper per
  * criterion (persisted), live weighted totals and the ranking, pros and cons
- * on demand, and one "Go with" choice per option: a single-select group
- * whose pick (with the user's weights, which it follows) goes into their
- * message. Below 32rem of width the matrix becomes one card per option,
+ * on demand, and one "Go with" choice per option: a ButtonGroup (a
+ * multi-select in this fork) whose picks (with the user's weights, which
+ * they follow) go into their message. Below 32rem of width the matrix becomes one card per option,
  * best first.
  */
 export function Decision({ props }: { props: Props }) {

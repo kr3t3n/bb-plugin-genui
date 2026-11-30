@@ -10,7 +10,7 @@
 
 </div>
 
-> **Fork note (kr3t3n/bb-plugin-genui, branch `send-directly`).** This branch is upstream v0.3.2 plus three changes. The first is a *Send button replies directly* setting (`sendDirectly`, off by default). Off, a pick goes into your message box and you send it. On, each pick is sent at once and the message box is left as it is. The second puts each answer in the message box as a pill that you can delete, with your own text below it. The third hides the "In your message" notice in threads (screen readers still get it). Changed files: `server.ts`, `core/answerPills.ts` (new), `ui/answerSheet.ts`, `ui/LiveUi.tsx`, `ui/components/inputs.tsx`, `ui/components/Findings.tsx`, the tests and `CHANGELOG.md`. Upstream: [ComicBit/bb-plugin-genui](https://github.com/ComicBit/bb-plugin-genui) (Apache-2.0).
+> **Fork note (kr3t3n/bb-plugin-genui, branch `send-directly`).** This branch is upstream v0.3.2 plus three changes. The first is a *Send button replies directly* setting (`sendDirectly`, off by default). Off, a pick goes into your message box and you send it. On, each pick is sent at once and the message box is left as it is. The second puts each answer in the message box as a pill that you can delete, with your own text below it; pressing several buttons adds a pill for each. The third hides the "In your message" notice in threads (screen readers still get it). Changed files: `server.ts`, `core/answerPills.ts` (new), `ui/answerSheet.ts`, `ui/LiveUi.tsx`, `ui/components/inputs.tsx`, `ui/components/choose.tsx`, `ui/components/Findings.tsx`, the tests and `CHANGELOG.md`. Upstream: [ComicBit/bb-plugin-genui](https://github.com/ComicBit/bb-plugin-genui) (Apache-2.0).
 
 ---
 
